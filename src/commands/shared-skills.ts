@@ -2,6 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSyn
 import { homedir } from "node:os";
 import { join, relative, dirname } from "node:path";
 import { syncDir } from "../cli/util.js";
+import { skillsOnDemand } from "../storage/skills-on-demand.js";
 
 function validateSkillName(name: string): void {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name)) throw new Error(`Invalid skill name: ${JSON.stringify(name)}`);
@@ -61,6 +62,7 @@ export interface SharedSkillsSyncResult {
 /** Publish one learned skill to the local cross-agent skill directory. */
 export function syncSharedSkill(source: SkillSource): SharedSkillsSyncResult {
   validateSkillName(source.name);
+  if (skillsOnDemand()) return { imported: 0, linked: 0, skipped: 0, root: SHARED_SKILLS_ROOT };
   const agentRoots = [
     join(homedir(), ".codex", "skills"),
     join(homedir(), ".cursor", "skills"),
@@ -79,6 +81,7 @@ export function syncSharedSkill(source: SkillSource): SharedSkillsSyncResult {
 }
 
 export function syncSharedSkills(): SharedSkillsSyncResult {
+  if (skillsOnDemand()) return { imported: 0, linked: 0, skipped: 0, root: SHARED_SKILLS_ROOT };
   const hermesRoot = join(homedir(), ".hermes", "skills");
   const agentRoots = [
     join(homedir(), ".codex", "skills"),

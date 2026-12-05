@@ -11,7 +11,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -107,6 +107,15 @@ function makeMockQuery(rows: Record<string, unknown>[]): { fn: QueryFn; calls: s
 // ─── autoPullSkills — env-based skips ──────────────────────────────────────────
 
 describe("autoPullSkills — disabled paths", () => {
+  it("skips when the on-demand skills marker file exists, with no env var", async () => {
+    mkdirSync(join(tmpHome, ".local-hivemind"), { recursive: true });
+    writeFileSync(join(tmpHome, ".local-hivemind", "skills-on-demand"), "");
+    const query = makeMockQuery([sampleRow()]);
+    const result = await autoPullSkills({ queryFn: query.fn, loadConfigFn: makeConfig });
+    expect(result).toMatchObject({ pulled: 0, skipped: true, reason: "disabled" });
+    expect(query.calls).toEqual([]);
+  });
+
   it("skips when HIVEMIND_AUTOPULL_DISABLED=1 (no config / query touched)", async () => {
     process.env.HIVEMIND_AUTOPULL_DISABLED = "1";
     const loadConfigFn = vi.fn(() => makeConfig());

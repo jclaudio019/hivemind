@@ -56,6 +56,18 @@ describe("syncSharedSkill", () => {
     expect(existsSync(join(target, "SKILL.md"))).toBe(false);
   });
 
+  it("neither copies nor links while skills are served on demand", async () => {
+    const { syncSharedSkill, syncSharedSkills } = await import("../../src/commands/shared-skills.js");
+    const marker = join(home, ".local-hivemind", "skills-on-demand");
+    writeFileSync(marker, "");
+    try {
+      expect(syncSharedSkill({ name: "quiet-one", path: join(home, "source", "SKILL.md") }).linked).toBe(0);
+      expect(syncSharedSkills()).toMatchObject({ imported: 0, linked: 0 });
+      expect(existsSync(join(home, ".local-hivemind", "skills", "quiet-one"))).toBe(false);
+      expect(existsSync(join(home, ".codex", "skills", "quiet-one"))).toBe(false);
+    } finally { rmSync(marker); }
+  });
+
   it.each(["../../escaped", "/absolute", "..", "bad\\name"])("refuses unsafe skill name %s before writing", async name => {
     const { syncSharedSkill } = await import("../../src/commands/shared-skills.js");
     expect(() => syncSharedSkill({ name, path: join(home, "source", "SKILL.md") })).toThrow(/skill name/i);

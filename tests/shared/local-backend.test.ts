@@ -1,4 +1,5 @@
-import { describe, expect, it, afterEach } from "vitest";
+import { describe, expect, it, afterEach, vi } from "vitest";
+import { insertSkillRow } from "../../src/skillify/skills-table.js";
 import { rmSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -116,5 +117,21 @@ describe("LocalBackend", () => {
       { summary: "shared instruction" },
     ]);
     second.close();
+  });
+});
+
+describe("skill rows in local mode", () => {
+  const roots: string[] = [];
+  afterEach(() => { vi.unstubAllEnvs(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+
+  it("stores backslashes and quotes in a skill body unchanged", async () => {
+    vi.stubEnv("HIVEMIND_BACKEND", "local");
+    const root = mkdtempSync(join(tmpdir(), "hivemind-local-")); roots.push(root);
+    const backend = new LocalBackend(root);
+    const body = String.raw`curl \
+  -H 'x' C:\Users\n \\double`;
+    await insertSkillRow({ query: (sql) => backend.query(sql), tableName: "skills", workspaceId: "default", name: "s", project: "p", projectKey: "k", localPath: "/x", install: "global", sourceSessions: [], sourceAgent: "t", scope: "me", author: "a", contributors: [], description: body, body, version: 1, createdAt: "t", updatedAt: "t" });
+    await expect(backend.query(`SELECT body, description FROM "skills"`)).resolves.toEqual([{ body, description: body }]);
+    backend.close();
   });
 });

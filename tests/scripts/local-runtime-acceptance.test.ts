@@ -81,7 +81,7 @@ it('finds and loads a stored skill through the actual MCP server',async()=>{
   expect(await call('hivemind_skill_search',{})).toBe('No skills stored yet.');
   const db=new DatabaseSync(join(root,'store','hivemind.db'));
   try {
-   db.exec('CREATE TABLE IF NOT EXISTS skills (name TEXT, project TEXT, project_key TEXT, description TEXT, trigger_text TEXT, body TEXT, version INTEGER, updated_at TEXT)');
+   db.exec('CREATE TABLE IF NOT EXISTS skills (name TEXT, project TEXT, project_key TEXT, description TEXT, trigger_text TEXT, body TEXT, local_path TEXT, version INTEGER, updated_at TEXT)');
    const add=db.prepare("INSERT INTO skills (name,project,project_key,description,trigger_text,body,version,updated_at) VALUES ('release-check','app','k1','Verify a release','',?,?,?)");
    add.run('old body',1,'2026-01-01'); add.run("new body with 'quotes'",2,'2026-02-01');
   } finally {db.close();}

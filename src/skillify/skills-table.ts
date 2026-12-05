@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { sqlIdent } from "../utils/sql.js";
+import { sqlIdent, sqlStr } from "../utils/sql.js";
 import {
   SKILLS_COLUMNS,
   buildCreateTableSql,
@@ -52,14 +52,6 @@ export interface InsertSkillRowArgs {
   id?: string;
 }
 
-/** Escape a string for use inside a SQL single-quoted literal. */
-function esc(s: string): string {
-  return s
-    .replace(/\\/g, "\\\\")
-    .replace(/'/g, "''")
-    .replace(/[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
-}
-
 export async function insertSkillRow(args: InsertSkillRowArgs): Promise<void> {
   const id = args.id ?? randomUUID();
   const sourceSessionsJson = JSON.stringify(args.sourceSessions);
@@ -70,23 +62,23 @@ export async function insertSkillRow(args: InsertSkillRowArgs): Promise<void> {
       `source_sessions, source_agent, scope, author, contributors, ` +
       `description, trigger_text, body, version, created_at, updated_at` +
     `) VALUES (` +
-      `'${esc(id)}', ` +
-      `'${esc(args.name)}', ` +
-      `'${esc(args.project)}', ` +
-      `'${esc(args.projectKey)}', ` +
-      `'${esc(args.localPath)}', ` +
-      `'${esc(args.install)}', ` +
-      `'${esc(sourceSessionsJson)}', ` +
-      `'${esc(args.sourceAgent)}', ` +
-      `'${esc(args.scope)}', ` +
-      `'${esc(args.author)}', ` +
-      `'${esc(contributorsJson)}', ` +
-      `'${esc(args.description)}', ` +
-      `'${esc(args.trigger ?? "")}', ` +
-      `'${esc(args.body)}', ` +
+      `'${sqlStr(id)}', ` +
+      `'${sqlStr(args.name)}', ` +
+      `'${sqlStr(args.project)}', ` +
+      `'${sqlStr(args.projectKey)}', ` +
+      `'${sqlStr(args.localPath)}', ` +
+      `'${sqlStr(args.install)}', ` +
+      `'${sqlStr(sourceSessionsJson)}', ` +
+      `'${sqlStr(args.sourceAgent)}', ` +
+      `'${sqlStr(args.scope)}', ` +
+      `'${sqlStr(args.author)}', ` +
+      `'${sqlStr(contributorsJson)}', ` +
+      `'${sqlStr(args.description)}', ` +
+      `'${sqlStr(args.trigger ?? "")}', ` +
+      `'${sqlStr(args.body)}', ` +
       `${args.version}, ` +
-      `'${esc(args.createdAt)}', ` +
-      `'${esc(args.updatedAt)}'` +
+      `'${sqlStr(args.createdAt)}', ` +
+      `'${sqlStr(args.updatedAt)}'` +
     `)`;
   try {
     await args.query(sql);

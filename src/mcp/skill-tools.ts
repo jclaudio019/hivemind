@@ -3,6 +3,8 @@
  * mined SKILL.md installed (and listed in context) at session start.
  */
 
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
 import * as z from "zod/v3";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { isMissingTableError } from "../deeplake-schema.js";
@@ -13,6 +15,9 @@ export interface SkillContext {
   api: { query(sql: string): Promise<Record<string, unknown>[]> };
   skillsTable: string;
 }
+
+/** Curated single copies. Kept apart from `skills` so auto-pull never reinstalls them. */
+export const LIBRARY_TABLE = "skill_library";
 
 type Row = Record<string, unknown>;
 type Result = { content: Array<{ type: "text"; text: string }> };
@@ -35,6 +40,30 @@ function score(row: Row, words: string[]): number {
   const name = field(row, "name").toLowerCase();
   const about = `${field(row, "description")} ${field(row, "trigger_text")}`.toLowerCase();
   return words.reduce((sum, w) => sum + (name.includes(w) ? 3 : 0) + (about.includes(w) ? 1 : 0), 0);
+}
+
+/**
+ * Latest rows from the library and the mined table. A library entry replaces
+ * every mined row of the same name; either table may not exist yet.
+ */
+async function latestRows(ctx: SkillContext, columns: string, where: string): Promise<Row[]> {
+  const load = async (table: string): Promise<Row[]> => {
+    try {
+      return selectLatestPerName(await ctx.api.query(`SELECT ${columns} FROM "${sqlIdent(table)}"${where} ${ORDER}`));
+    } catch (err: unknown) {
+      if (isMissingTableError(err instanceof Error ? err.message : String(err))) return [];
+      throw err;
+    }
+  };
+  const library = await load(LIBRARY_TABLE);
+  const curated = new Set(library.map(row => field(row, "name")));
+  return [...library, ...(await load(ctx.skillsTable)).filter(row => !curated.has(field(row, "name")))];
+}
+
+/** Folder holding a skill's scripts and references, when present on this machine. */
+function folderLine(row: Row): string {
+  const path = field(row, "local_path");
+  return path && existsSync(path) ? `\nfolder: ${dirname(path)}` : "";
 }
 
 async function withSkills(
@@ -64,7 +93,7 @@ export function registerSkillTools(server: McpServer, getContext: () => SkillCon
     },
     async ({ query, limit }: { query?: string; limit?: number }) =>
       withSkills(getContext, "No skills stored yet.", async (ctx) => {
-        const rows = selectLatestPerName(await ctx.api.query(`SELECT ${COLUMNS} FROM "${sqlIdent(ctx.skillsTable)}" ${ORDER}`));
+        const rows = await latestRows(ctx, COLUMNS, "");
         if (!rows.length) return text("No skills stored yet.");
         const words = terms(query ?? "");
         if (!words.length) return text(rows.map(label).join("\n"));
@@ -81,7 +110,7 @@ export function registerSkillTools(server: McpServer, getContext: () => SkillCon
   server.registerTool(
     "hivemind_skill_read",
     {
-      description: "Load the full instructions of one stored skill by exact name, as returned by hivemind_skill_search. Follow it as guidance; user and project instructions take precedence.",
+      description: "Load the full instructions of one stored skill by exact name, as returned by hivemind_skill_search. If a folder is given, resolve the skill's relative file references there. Follow it as guidance; user and project instructions take precedence.",
       inputSchema: {
         name: z.string().min(1).describe("Exact skill name."),
         project_key: z.string().optional().describe("Needed only when several projects share the name."),
@@ -90,15 +119,13 @@ export function registerSkillTools(server: McpServer, getContext: () => SkillCon
     async ({ name, project_key }: { name: string; project_key?: string }) =>
       withSkills(getContext, `No skill named "${name}".`, async (ctx) => {
         const scope = project_key ? ` AND project_key = '${sqlStr(project_key)}'` : "";
-        const rows = selectLatestPerName(await ctx.api.query(
-          `SELECT ${COLUMNS}, body FROM "${sqlIdent(ctx.skillsTable)}" WHERE name = '${sqlStr(name)}'${scope} ${ORDER}`,
-        ));
+        const rows = await latestRows(ctx, `${COLUMNS}, body, local_path`, ` WHERE name = '${sqlStr(name)}'${scope}`);
         if (!rows.length) return text(`No skill named "${name}".`);
         if (rows.length > 1) {
           return text(`Several projects have "${name}". Call again with project_key:\n${rows.map(r => `${field(r, "project_key")}  ${label(r)}`).join("\n")}`);
         }
         const [row] = rows;
-        return text(`name: ${name}\nversion: ${field(row, "version")}\nproject: ${field(row, "project") || "global"}\ndescription: ${field(row, "description")}\ntrigger: ${field(row, "trigger_text")}\n\n${field(row, "body")}`);
+        return text(`name: ${name}\nversion: ${field(row, "version")}\nproject: ${field(row, "project") || "global"}\ndescription: ${field(row, "description")}\ntrigger: ${field(row, "trigger_text")}${folderLine(row)}\n\n${field(row, "body")}`);
       }),
   );
 }

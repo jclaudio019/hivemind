@@ -549,7 +549,7 @@ describe("hivemind_skill_read", () => {
     expect(text).toContain("trigger: Use when checking a release");
     expect(text).not.toContain("old");
     await call("hivemind_skill_read", { name: "x' OR '1'='1" });
-    expect(queryMock.mock.calls[1][0]).toContain("name = 'x'' OR ''1''=''1'");
+    expect(queryMock.mock.calls.at(-1)![0]).toContain("name = 'x'' OR ''1''=''1'");
   });
   it("asks for project_key when two projects share a name", async () => {
     queryMock.mockResolvedValue([skillRow(), skillRow({ project_key: "k2", project: "other" })]);
@@ -562,5 +562,45 @@ describe("hivemind_skill_read", () => {
   it("reports an unknown name", async () => {
     await importServer();
     expect(await call("hivemind_skill_read", { name: "nope" })).toBe('No skill named "nope".');
+  });
+});
+
+describe("skill library table", () => {
+  const byTable = (library: unknown, mined: unknown) => (sql: string) => {
+    const value = sql.includes('"skill_library"') ? library : mined;
+    return value instanceof Error ? Promise.reject(value) : Promise.resolve(value);
+  };
+  it("search merges both tables and a library entry supersedes a mined one", async () => {
+    queryMock.mockImplementation(byTable(
+      [skillRow({ project: "library", project_key: "library", version: 1, description: "Curated deployment check" })],
+      [skillRow({ version: 9 }), skillRow({ name: "release-notes" })],
+    ));
+    await importServer();
+    const text = await call("hivemind_skill_search", { query: "deployment release" });
+    expect(text).toContain("deploy-check (v1, library)");
+    expect(text).not.toContain("deploy-check (v9");
+    expect(text).toContain("release-notes");
+  });
+  it("read prefers the library and reports its folder when it exists on disk", async () => {
+    queryMock.mockImplementation(byTable(
+      [skillRow({ project: "library", body: "library body", local_path: import.meta.filename })],
+      [skillRow({ body: "mined body" })],
+    ));
+    await importServer();
+    const text = await call("hivemind_skill_read", { name: "deploy-check" });
+    expect(text).toContain("library body");
+    expect(text).not.toContain("mined body");
+    expect(text).toContain(`folder: ${import.meta.dirname}`);
+  });
+  it("omits a folder that is not on this machine", async () => {
+    queryMock.mockImplementation(byTable([], [skillRow({ local_path: "/nowhere/SKILL.md" })]));
+    await importServer();
+    expect(await call("hivemind_skill_read", { name: "deploy-check" })).not.toContain("folder:");
+  });
+  it("still serves mined skills before any library exists", async () => {
+    queryMock.mockImplementation(byTable(new Error("no such table: skill_library"), [skillRow()]));
+    await importServer();
+    expect(await call("hivemind_skill_search", {})).toContain("deploy-check");
+    expect(await call("hivemind_skill_read", { name: "deploy-check" })).toContain("## Workflow");
   });
 });

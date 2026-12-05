@@ -18,7 +18,8 @@
  *   - Bounded by a 5-second timeout (overridable in tests via `timeoutMs`). A
  *     slow Deeplake never freezes SessionStart past that.
  *   - All failures swallowed — SessionStart must succeed regardless.
- *   - Hard opt-out via `HIVEMIND_AUTOPULL_DISABLED=1`.
+ *   - Hard opt-out via `HIVEMIND_AUTOPULL_DISABLED=1`, or the on-demand
+ *     skills marker (storage/skills-on-demand.ts).
  *   - Not-logged-in is a silent skip (no nag).
  *
  * Scope: install=global, users=[] (all-users), force=false. The result is
@@ -30,6 +31,7 @@ import { loadRoutedConfig } from "../dir-config.js";
 import { DeeplakeApi } from "../deeplake-api.js";
 import { runPull, type QueryFn } from "./pull.js";
 import { migrateLegacyCappedInstalls } from "./legacy-cap-migration.js";
+import { skillsOnDemand } from "../storage/skills-on-demand.js";
 import { log as _log } from "../utils/debug.js";
 
 const log = (msg: string) => _log("skillify-autopull", msg);
@@ -78,6 +80,11 @@ export async function autoPullSkills(deps: AutoPullDeps = {}): Promise<AutoPullR
   // Hard opt-out: env flag short-circuits before any disk / config read.
   if (process.env.HIVEMIND_AUTOPULL_DISABLED === "1") {
     log("disabled via HIVEMIND_AUTOPULL_DISABLED=1");
+    return { pulled: 0, skipped: true, reason: "disabled" };
+  }
+
+  if (skillsOnDemand()) {
+    log("disabled: skills are served on demand");
     return { pulled: 0, skipped: true, reason: "disabled" };
   }
 
