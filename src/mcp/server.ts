@@ -7,6 +7,8 @@
  *   hivemind_read         — read full content of a specific memory path
  *   hivemind_index        — list summaries with their dates and descriptions
  *   hivemind_save_summary — save an explicit, local-only ChatGPT checkpoint
+ *   hivemind_skill_search — find stored skills for a task (see skill-tools.ts)
+ *   hivemind_skill_read   — load one stored skill on demand
  *
  * Transport: stdio. Spawned as a subprocess by the consuming MCP client
  * (Hermes today; reused by any future MCP-aware agent).
@@ -32,12 +34,14 @@ import { makeQueryEmbedder } from "../docs/embed.js";
 import { getVersion } from "../cli/version.js";
 import { startCoworkIngestLoop, coworkDataNoticeOnce } from "./cowork-ingest.js";
 import { isLocalMode } from "../storage/local-mode.js";
+import { registerSkillTools } from "./skill-tools.js";
 
 interface ServerContext {
   api: DeeplakeApi;
   memoryTable: string;
   sessionsTable: string;
   docsTable: string;
+  skillsTable: string;
   userName: string;
 }
 
@@ -51,7 +55,7 @@ function getContext(): ServerContext | { error: string } {
     return { error: "Hivemind config could not be loaded — credentials present but invalid." };
   }
   const api = new DeeplakeApi(config.token, config.apiUrl, config.orgId, config.workspaceId, config.tableName);
-  return { api, memoryTable: config.tableName, sessionsTable: config.sessionsTableName, docsTable: config.docsTableName, userName: config.userName };
+  return { api, memoryTable: config.tableName, sessionsTable: config.sessionsTableName, docsTable: config.docsTableName, skillsTable: config.skillsTableName, userName: config.userName };
 }
 
 function errorResult(text: string): { content: Array<{ type: "text"; text: string }> } {
@@ -76,10 +80,14 @@ function okResult(text: string): { content: Array<{ type: "text"; text: string }
 const FRESH_ORG_HINT =
   "Hivemind memory is empty — tables are created when the first agent session starts, and entries appear after it ends.";
 
-const server = new McpServer({
-  name: "hivemind",
-  version: getVersion(),
-});
+const server = new McpServer(
+  { name: "hivemind", version: getVersion() },
+  {
+    instructions: "Many reusable skills are stored here rather than installed. Before project-specific or multi-step work, call hivemind_skill_search with the task or project name, then hivemind_skill_read the best match.",
+  },
+);
+
+registerSkillTools(server, getContext);
 
 server.registerTool(
   "hivemind_search",

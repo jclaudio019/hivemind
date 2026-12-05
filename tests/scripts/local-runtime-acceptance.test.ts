@@ -72,6 +72,25 @@ it('preserves backslashes through actual MCP summary save and exact readback',as
  } finally {await client.close();}
 });
 
+it('finds and loads a stored skill through the actual MCP server',async()=>{
+ const {root,env}=fixture();
+ const client=new Client({name:'local-skill-proof',version:'1'});
+ try {
+  await client.connect(new StdioClientTransport({command:process.execPath,args:[join(repo,'scripts','local-mcp.mjs')],cwd:root,env:env as Record<string,string>,stderr:'pipe'}));
+  const call=async(name:string,args:Record<string,unknown>)=>((await client.callTool({name,arguments:args})).content as Array<{text:string}>)[0].text;
+  expect(await call('hivemind_skill_search',{})).toBe('No skills stored yet.');
+  const db=new DatabaseSync(join(root,'store','hivemind.db'));
+  try {
+   db.exec('CREATE TABLE IF NOT EXISTS skills (name TEXT, project TEXT, project_key TEXT, description TEXT, trigger_text TEXT, body TEXT, version INTEGER, updated_at TEXT)');
+   const add=db.prepare("INSERT INTO skills (name,project,project_key,description,trigger_text,body,version,updated_at) VALUES ('release-check','app','k1','Verify a release','',?,?,?)");
+   add.run('old body',1,'2026-01-01'); add.run("new body with 'quotes'",2,'2026-02-01');
+  } finally {db.close();}
+  expect(await call('hivemind_skill_search',{query:'release'})).toContain('release-check (v2, app)');
+  expect(await call('hivemind_skill_read',{name:'release-check'})).toContain("new body with 'quotes'");
+  expect(existsSync(join(root,'cloud-attempts'))).toBe(false);
+ } finally {await client.close();}
+});
+
 it('runs the Prime executable from the npm package with no dist directory',()=>{
  const {root,env}=fixture();
  const packed=spawnSync('npm',['pack','--ignore-scripts','--json','--pack-destination',root],{cwd:repo,env,encoding:'utf8',timeout:60000});

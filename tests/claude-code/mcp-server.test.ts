@@ -74,7 +74,7 @@ vi.mock("@modelcontextprotocol/sdk/server/stdio.js", () => ({
 const validConfig = {
   token: "t", apiUrl: "http://example", orgId: "o", orgName: "acme",
   workspaceId: "default", userName: "alice",
-  tableName: "memory", sessionsTableName: "sessions",
+  tableName: "memory", sessionsTableName: "sessions", skillsTableName: "skills",
 };
 
 async function importServer(): Promise<void> {
@@ -109,6 +109,7 @@ describe("MCP server — registration shape", () => {
     await importServer();
     expect(Array.from(registeredTools.keys()).sort()).toEqual([
       "hivemind_docs_search", "hivemind_index", "hivemind_read", "hivemind_save_summary", "hivemind_search",
+      "hivemind_skill_read", "hivemind_skill_search",
     ]);
     for (const tool of registeredTools.values()) {
       expect(typeof tool.config.description).toBe("string");
@@ -496,5 +497,70 @@ describe("hivemind_save_summary", () => {
     const unsafe = await handler({ summary: "checkpoint", session_id: "../outside" }) as { content: { text: string }[] };
     expect(unsafe.content[0].text).toContain("session_id may contain only");
     expect(queryMock).not.toHaveBeenCalled();
+  });
+});
+
+const skillRow = (over: Record<string, unknown> = {}) => ({
+  name: "deploy-check", project: "app", project_key: "k1", description: "Verify a deployment",
+  trigger_text: "Use when checking a release", body: "## Workflow\n1. Check it", version: 2, updated_at: "2026-02-01", ...over,
+});
+type Out = { content: { text: string }[] };
+const call = async (name: string, args: Record<string, unknown>) =>
+  (await registeredTools.get(name)!.handler(args) as Out).content[0].text;
+
+describe("hivemind_skill_search", () => {
+  it("ranks task-description matches and shows only the latest version without bodies", async () => {
+    queryMock.mockResolvedValue([
+      skillRow({ name: "unrelated", description: "Paint a fence", trigger_text: "" }),
+      skillRow({ version: 2 }),
+      skillRow({ version: 1, description: "stale text" }),
+    ]);
+    await importServer();
+    const text = await call("hivemind_skill_search", { query: "please verify my deployment release" });
+    expect(text).toContain("deploy-check (v2, app)");
+    expect(text).not.toContain("unrelated");
+    expect(text).not.toContain("stale text");
+    expect(queryMock.mock.calls[0][0]).not.toMatch(/\bbody\b/);
+    expect(queryMock.mock.calls[0][0]).toContain("version DESC, updated_at DESC");
+  });
+  it("lists every skill when no query is given", async () => {
+    queryMock.mockResolvedValue([skillRow(), skillRow({ name: "unrelated" })]);
+    await importServer();
+    const text = await call("hivemind_skill_search", {});
+    expect(text).toContain("deploy-check");
+    expect(text).toContain("unrelated");
+  });
+  it("reports no match and a missing table plainly", async () => {
+    queryMock.mockResolvedValue([skillRow()]);
+    await importServer();
+    expect(await call("hivemind_skill_search", { query: "zebra" })).toBe('No skills match "zebra".');
+    queryMock.mockRejectedValue(new Error('relation "skills" does not exist'));
+    expect(await call("hivemind_skill_search", {})).toBe("No skills stored yet.");
+  });
+});
+
+describe("hivemind_skill_read", () => {
+  it("returns the latest body for an exact, quote-escaped name", async () => {
+    queryMock.mockResolvedValue([skillRow(), skillRow({ version: 1, body: "old" })]);
+    await importServer();
+    const text = await call("hivemind_skill_read", { name: "deploy-check" });
+    expect(text).toContain("## Workflow");
+    expect(text).toContain("version: 2");
+    expect(text).toContain("trigger: Use when checking a release");
+    expect(text).not.toContain("old");
+    await call("hivemind_skill_read", { name: "x' OR '1'='1" });
+    expect(queryMock.mock.calls[1][0]).toContain("name = 'x'' OR ''1''=''1'");
+  });
+  it("asks for project_key when two projects share a name", async () => {
+    queryMock.mockResolvedValue([skillRow(), skillRow({ project_key: "k2", project: "other" })]);
+    await importServer();
+    const text = await call("hivemind_skill_read", { name: "deploy-check" });
+    expect(text).toContain("k1");
+    expect(text).toContain("k2");
+    expect(text).not.toContain("## Workflow");
+  });
+  it("reports an unknown name", async () => {
+    await importServer();
+    expect(await call("hivemind_skill_read", { name: "nope" })).toBe('No skill named "nope".');
   });
 });
