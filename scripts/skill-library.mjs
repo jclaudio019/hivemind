@@ -181,7 +181,8 @@ if (command === "audit") {
     for (const dir of copies) {
       const copy = read(dir);
       const name = copy?.name ?? basename(dir);
-      if (!copy || read(join(LIBRARY, name))?.digest !== copy.digest) console.log(`${name}\t${dir}`);
+      const stored = existsSync(join(LIBRARY, name, "SKILL.md")) ? read(join(LIBRARY, name)) : null;
+      if (!copy || stored?.digest !== copy.digest) console.log(`${name}\t${dir}`);
     }
   }
   process.exit(0);
