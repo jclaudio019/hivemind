@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Collect installed skills into one library folder and register them in the
 // local Hivemind `skill_library` table. Requires `npm run build` first.
-//   plan    list new, conflicting, and already-registered skills (changes no skill;
+//   plan    [report.json] list new, conflicting, and already-registered skills (changes no skill;
 //           opening the store may create it)
 //   retire  <name>... remove entries from the library table (folders are kept)
 //   audit   <dir>... list copies under <dir> that differ from the library
-//   import  copy and register every non-conflicting new skill, and register a
+//   import  [report.json] copy and register every non-conflicting new skill, and register a
 //           new version for any library folder whose text changed
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -26,13 +26,18 @@ if (!COMMANDS.includes(process.argv[2] ?? "plan")) {
   console.error(`unknown command: ${process.argv[2]} (expected ${COMMANDS.join(", ")})`);
   process.exit(1);
 }
+const REPORT = ["plan", "import"].includes(process.argv[2] ?? "plan") ? process.argv[3] : undefined;
+if (REPORT && existsSync(REPORT)) {
+  console.error(`not overwriting ${REPORT}: the report path must not exist yet`);
+  process.exit(1);
+}
 const TABLE = "skill_library";
 const HOME = homedir();
 const LIBRARY = process.env.SKILL_LIBRARY_DIR ?? join(HOME, "skills-library");
 // Machine-specific additions: {"roots": ["work/.claude/skills"], "keep": ["name"],
 // "winners": {"name": ".agents/skills/name"}, "retired": ["name"]}. Paths are
 // relative to the home folder; "keep" names stay installed; "winners" settle
-// differing copies; "retire" records names that import must not bring back.
+// differing copies; "retired" lists names that import must not bring back.
 const SETTINGS = join(process.env.HIVEMIND_LOCAL_ROOT, "skill-library.json");
 const local = existsSync(SETTINGS) ? JSON.parse(readFileSync(SETTINGS, "utf8")) : {};
 const ROOTS = [".claude/skills", ".agents/skills", ".codex/skills", ".hermes/skills", ".local-hivemind/skills",
@@ -235,9 +240,8 @@ if (command === "import") {
   writeReadme();
 }
 
-const report = process.argv[3];
-if (report) {
-  writeFileSync(report, JSON.stringify({
+if (REPORT) {
+  writeFileSync(REPORT, JSON.stringify({
     fresh: plan.fresh.map((s) => ({ name: s.name, source: s.dir })),
     conflicts: plan.conflicts.map(({ name, copies }) => ({ name, copies: copies.map((c) => ({
       dir: c.dir, digest: c.digest.slice(0, 8), files: files(c.dir).length, bytes: c.body.length,

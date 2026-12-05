@@ -276,6 +276,8 @@ export function fanOutSymlinks(
  * this runs the survivors all have a real canonical dir on disk.
  */
 export function backfillSymlinks(installRoot: string): void {
+  // On demand: create nothing, and leave recorded links for `unpull`.
+  if (skillsOnDemand()) return;
   const manifest = loadManifest();
   const entries = entriesForRoot(manifest, "global", installRoot);
   if (entries.length === 0) return;
@@ -292,6 +294,18 @@ export function backfillSymlinks(installRoot: string): void {
       // will retry; the symlinks themselves are already correct on disk.
     }
   }
+}
+
+/**
+ * The fan-out links to record for a pulled skill. On demand no link is made,
+ * but ones recorded by an earlier pull stay recorded so `unpull` removes them.
+ */
+function linksToRecord(install: PullOptions["install"], root: string, skillDir: string, dirName: string): string[] {
+  if (install !== "global") return [];
+  if (skillsOnDemand()) {
+    return entriesForRoot(loadManifest(), install, root).find(e => e.dirName === dirName)?.symlinks ?? [];
+  }
+  return fanOutSymlinks(skillDir, dirName, detectAgentSkillsRoots(root));
 }
 
 function sameSorted(a: readonly string[], b: readonly string[]): boolean {
@@ -656,9 +670,7 @@ export async function runPull(opts: PullOptions): Promise<PullSummary> {
       // root, but only for global pulls. Project-local pulls live under
       // <cwd>/.claude/skills and shouldn't leak into user-global agent
       // dirs — that would defeat the project-scoping intent.
-      const symlinks = opts.install === "global"
-        ? fanOutSymlinks(skillDir, dirName, detectAgentSkillsRoots(root))
-        : [];
+      const symlinks = linksToRecord(opts.install, root, skillDir, dirName);
       // Record in manifest so `unpull` can identify this entry as
       // pull-managed without relying on the `--<author>` dirname heuristic
       // and so the symlinks created above can be reversed by a single
@@ -710,9 +722,7 @@ export async function runPull(opts: PullOptions): Promise<PullSummary> {
         // set) so we don't retry a still-broken manifest write.
         if (!canonicalRecorded && staleEntry && !manifestError) {
           try {
-            const symlinks = opts.install === "global"
-              ? fanOutSymlinks(skillDir, dirName, detectAgentSkillsRoots(root))
-              : [];
+            const symlinks = linksToRecord(opts.install, root, skillDir, dirName);
             recordPull({
               dirName, name, rawName, author,
               projectKey: String(row.project_key ?? ""),

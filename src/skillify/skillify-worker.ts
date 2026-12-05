@@ -398,7 +398,7 @@ async function main(): Promise<void> {
 
     wlog(`extracted ${allPairs.length} pairs across ${usable.length} sessions`);
 
-    const mining = await prepareMiningRoot({ install: cfg.install, cwd: cfg.cwd, projectKey: cfg.projectKey, tableName: cfg.skillsTable, query });
+    const mining = await prepareMiningRoot({ install: cfg.install, cwd: cfg.cwd, projectKey: cfg.projectKey, tableName: cfg.skillsTable, workspaceId: cfg.workspaceId, query });
     const prompt = buildPrompt(allPairs, mining);
     writeFileSync(promptPath, prompt);
 

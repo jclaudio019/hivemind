@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir, homedir } from "node:os";
@@ -19,6 +19,7 @@ import {
 import { lstatSync, readlinkSync, symlinkSync } from "node:fs";
 import { loadManifest, recordPull } from "../../src/skillify/manifest.js";
 import { capSkillName } from "../../src/skillify/skill-writer.js";
+import { runUnpull } from "../../src/skillify/unpull.js";
 import { setFakeHome, clearFakeHome } from "../shared/fake-home.js";
 
 let projectRoot: string;
@@ -1163,5 +1164,33 @@ describe("runPull — symlink fan-out (global install only)", () => {
     expect(m.entries).toHaveLength(0);
     // No dangling symlink recreated by backfill.
     expect(existsSync(join(fakeHome, ".agents", "skills", "deploy--alice"))).toBe(false);
+  });
+});
+
+describe("runPull — on-demand switch", () => {
+  const row = (version: number) => ({
+    name: "vox-cli", project: "p", project_key: "pk", body: "body", version, author: "alice",
+    source_agent: "claude_code", description: "Run vox", trigger_text: "Using vox", source_sessions: "[]",
+    created_at: "2026-05-06T00:00:00.000Z", updated_at: "2026-05-06T01:00:00.000Z",
+  });
+  const pull = (version: number) => runPull({
+    query: async () => [row(version)], tableName: "skills", install: "global", users: [], dryRun: false, force: false,
+  });
+
+  it.each([["an unchanged", 1], ["a newer", 2]])("keeps earlier links recorded across %s pull, so unpull removes them", async (_label, version) => {
+    mkdirSync(join(fakeHome, ".hermes"), { recursive: true });
+    const link = join(fakeHome, ".hermes", "skills", "vox-cli--alice");
+    await pull(1);
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    const local = join(fakeHome, "on-demand-root");
+    mkdirSync(local, { recursive: true });
+    writeFileSync(join(local, "skills-on-demand"), "");
+    vi.stubEnv("HIVEMIND_LOCAL_ROOT", local);
+    try {
+      await pull(version);
+      expect(loadManifest().entries[0].symlinks).toEqual([link]);
+      runUnpull({ install: "global", users: [] });
+      expect(() => lstatSync(link)).toThrow();
+    } finally { vi.unstubAllEnvs(); }
   });
 });

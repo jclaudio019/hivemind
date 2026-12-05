@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { isMissingTableError } from "../deeplake-schema.js";
+import { healMissingColumns, isMissingColumnError, isMissingTableError, SKILLS_COLUMNS } from "../deeplake-schema.js";
 import { skillsOnDemand } from "../storage/skills-on-demand.js";
 import { sqlIdent, sqlStr } from "../utils/sql.js";
 import { renderSkillFile, selectLatestPerName } from "./pull.js";
@@ -21,6 +21,7 @@ export interface MiningRootArgs {
   cwd: string;
   projectKey: string;
   tableName: string;
+  workspaceId: string;
   query: (sql: string) => Promise<Record<string, unknown>[]>;
 }
 
@@ -40,17 +41,23 @@ export async function prepareMiningRoot(args: MiningRootArgs): Promise<MiningRoo
 
 /** Write each stored skill that is missing here or older than the stored row. */
 async function seed(root: string, args: MiningRootArgs): Promise<void> {
-  let rows: Record<string, unknown>[];
-  try {
-    rows = await args.query(
+  const select = () => args.query(
       `SELECT name, project, project_key, body, version, source_agent, author, contributors, ` +
       `description, trigger_text, source_sessions, created_at, updated_at ` +
       `FROM "${sqlIdent(args.tableName)}" WHERE project_key = '${sqlStr(args.projectKey)}' ` +
       `ORDER BY project_key ASC, name ASC, version DESC, updated_at DESC`,
-    );
+  );
+  let rows: Record<string, unknown>[];
+  try {
+    rows = await select();
   } catch (err: unknown) {
-    if (isMissingTableError(err instanceof Error ? err.message : String(err))) return;
-    throw err; // mining without history would hide the new skill behind older rows
+    const message = err instanceof Error ? err.message : String(err);
+    if (isMissingTableError(message)) return;
+    // Mining without history would hide the new skill behind older rows.
+    if (!isMissingColumnError(message)) throw err;
+    // An older table: only an insert would add the column, and mining never gets there.
+    await healMissingColumns({ query: args.query, tableName: args.tableName, workspaceId: args.workspaceId, columns: SKILLS_COLUMNS });
+    rows = await select();
   }
   for (const row of selectLatestPerName(rows)) {
     const name = String(row.name ?? "");

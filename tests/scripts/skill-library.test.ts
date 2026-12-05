@@ -166,3 +166,11 @@ it.skipIf(!built)("imports cleanly when there is nothing yet", () => {
   ok("import");
   expect(readFileSync(join(library, "README.md"), "utf8")).toContain("## Index (0)");
 });
+
+it.skipIf(!built)("refuses to write its report over an existing file", () => {
+  const { home, run } = sandbox();
+  const target = join(home, "notes.md");
+  writeFileSync(target, "keep me");
+  expect(run("import", target).status).not.toBe(0);
+  expect(readFileSync(target, "utf8")).toBe("keep me");
+});
