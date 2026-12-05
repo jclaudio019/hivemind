@@ -540,6 +540,7 @@ describe("hivemind_skill_search", () => {
 });
 
 describe("hivemind_skill_read", () => {
+  beforeEach(() => { isLocalModeMock.mockReturnValue(false); });
   it("returns the latest body for an exact, quote-escaped name", async () => {
     queryMock.mockResolvedValue([skillRow(), skillRow({ version: 1, body: "old" })]);
     await importServer();
@@ -578,6 +579,7 @@ describe("hivemind_skill_read", () => {
 });
 
 describe("skill library table", () => {
+  beforeEach(() => { isLocalModeMock.mockReturnValue(true); });
   const byTable = (library: unknown, mined: unknown) => (sql: string) => {
     const value = sql.includes('"skill_library"') ? library : mined;
     return value instanceof Error ? Promise.reject(value) : Promise.resolve(value);
@@ -608,6 +610,29 @@ describe("skill library table", () => {
     queryMock.mockImplementation(byTable([], [skillRow({ local_path: "/nowhere/SKILL.md" })]));
     await importServer();
     expect(await call("hivemind_skill_read", { name: "deploy-check" })).not.toContain("folder:");
+  });
+  it("serves the library entry even when a mined project_key is named", async () => {
+    queryMock.mockImplementation((sql: string) => Promise.resolve(sql.includes('"skill_library"')
+      ? (sql.includes("project_key =") ? [] : [skillRow({ project: "library", project_key: "library", body: "library body" })])
+      : [skillRow({ body: "mined body" })]));
+    await importServer();
+    const text = await call("hivemind_skill_read", { name: "deploy-check", project_key: "k1" });
+    expect(text).toContain("library body");
+    expect(text).not.toContain("mined body");
+  });
+  it("reports a failing library query locally instead of serving replaced text", async () => {
+    queryMock.mockImplementation(byTable(new Error("database is locked"), [skillRow()]));
+    await importServer();
+    expect(await call("hivemind_skill_read", { name: "deploy-check" })).toContain("Skill lookup failed: database is locked");
+  });
+  it("never queries the library or trusts folder paths in cloud mode", async () => {
+    isLocalModeMock.mockReturnValue(false);
+    queryMock.mockImplementation(byTable(new Error("fetch failed"), [skillRow({ local_path: import.meta.filename })]));
+    await importServer();
+    const text = await call("hivemind_skill_read", { name: "deploy-check" });
+    expect(text).toContain("## Workflow");
+    expect(text).not.toContain("folder:");
+    expect(queryMock.mock.calls.some(([sql]) => String(sql).includes("skill_library"))).toBe(false);
   });
   it("still serves mined skills before any library exists", async () => {
     queryMock.mockImplementation(byTable(new Error("no such table: skill_library"), [skillRow()]));

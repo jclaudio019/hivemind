@@ -17,13 +17,13 @@ function skill(dir: string, name: string, body: string) {
 
 it.skipIf(!existsSync(join(repo, "dist/src/config.js")))("imports chosen winners and hand-added folders, then indexes them", () => {
   const home = mkdtempSync(join(tmpdir(), "skill-library-")); roots.push(home);
-  skill(join(home, ".claude/skills/split"), "split", "old text");
-  skill(join(home, ".agents/skills/split"), "split", "chosen text");
+  skill(join(home, ".claude/skills/split"), "split", "chosen text");
+  skill(join(home, ".agents/skills/split"), "split", "old text");
   skill(join(home, ".claude/skills/open"), "open", "a");
   skill(join(home, ".agents/skills/open"), "open", "b");
   skill(join(home, "skills-library/by-hand"), "by-hand", "written directly");
   mkdirSync(join(home, ".local-hivemind"));
-  writeFileSync(join(home, ".local-hivemind/skill-library.json"), JSON.stringify({ winners: { split: ".agents/skills/split" } }));
+  writeFileSync(join(home, ".local-hivemind/skill-library.json"), JSON.stringify({ winners: { split: ".claude/skills/split" } }));
   const run = (...args: string[]) => spawnSync(process.execPath, [join(repo, "scripts/skill-library.mjs"), ...(args.length ? args : ["import"])], {
     env: { ...process.env, HOME: home, USERPROFILE: home, HIVEMIND_LOCAL_ROOT: join(home, ".local-hivemind"), SKILL_LIBRARY_DIR: join(home, "skills-library"), HIVEMIND_EMBEDDINGS: "false" },
     encoding: "utf8", timeout: 60000,
@@ -63,7 +63,7 @@ function sandbox() {
     finally { db.close(); }
   };
   const settings = (value: unknown) => writeFileSync(join(home, ".local-hivemind/skill-library.json"), JSON.stringify(value));
-  return { home, library, ok, rows, settings };
+  return { home, library, run, ok, rows, settings };
 }
 const built = existsSync(join(repo, "dist/src/config.js"));
 
@@ -140,4 +140,29 @@ it.skipIf(!built)("leaves kept, broken, mined and edited-library skills alone", 
   skill(join(home, ".claude/skills/learned"), "learned", "text");
   expect(ok("plan")).toContain("mined-only=1");
   expect(rows().map((r) => r.name)).toEqual(["clash"]);
+});
+
+it.skipIf(!built)("never overwrites a library folder that differs from the installed copy", () => {
+  const { home, library, run } = sandbox();
+  skill(join(home, ".claude/skills/edited"), "edited", "installed text");
+  mkdirSync(join(library, "edited"), { recursive: true });
+  writeFileSync(join(library, "edited/SKILL.md"), "---\nname: edited\n---\nhand edit in progress\n");
+  const result = run("import");
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain("not overwriting");
+  expect(readFileSync(join(library, "edited/SKILL.md"), "utf8")).toContain("hand edit in progress");
+});
+
+it.skipIf(!built)("rejects an unknown command without writing to the path given", () => {
+  const { home, run } = sandbox();
+  const victim = join(home, "victim.txt");
+  writeFileSync(victim, "keep me");
+  expect(run("imprt", victim).status).not.toBe(0);
+  expect(readFileSync(victim, "utf8")).toBe("keep me");
+});
+
+it.skipIf(!built)("imports cleanly when there is nothing yet", () => {
+  const { library, ok } = sandbox();
+  ok("import");
+  expect(readFileSync(join(library, "README.md"), "utf8")).toContain("## Index (0)");
 });

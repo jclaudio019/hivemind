@@ -104,6 +104,23 @@ function makeMockQuery(rows: Record<string, unknown>[]): { fn: QueryFn; calls: s
   return { fn, calls };
 }
 
+describe("fanOutSymlinks — on-demand switch", () => {
+  it("creates no links while skills are served on demand", async () => {
+    const { fanOutSymlinks } = await import("../../src/skillify/pull.js");
+    vi.stubEnv("HIVEMIND_LOCAL_ROOT", join(tmpHome, "on-demand-root"));
+    mkdirSync(join(tmpHome, "on-demand-root"), { recursive: true });
+    writeFileSync(join(tmpHome, "on-demand-root", "skills-on-demand"), "");
+    const canonical = join(tmpHome, "canonical");
+    mkdirSync(canonical, { recursive: true });
+    const agentRoot = join(tmpHome, "agent-skills");
+    mkdirSync(agentRoot, { recursive: true });
+    try {
+      expect(fanOutSymlinks(canonical, "linked", [agentRoot])).toEqual([]);
+      expect(existsSync(join(agentRoot, "linked"))).toBe(false);
+    } finally { vi.unstubAllEnvs(); }
+  });
+});
+
 // ─── autoPullSkills — env-based skips ──────────────────────────────────────────
 
 describe("autoPullSkills — disabled paths", () => {

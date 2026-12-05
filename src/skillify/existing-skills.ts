@@ -48,8 +48,8 @@ export interface ExistingSkillsBlock {
  * project copy wins (the user is presumed to be actively editing it
  * locally).
  */
-export function listAllExistingSkills(cwd: string): TaggedSkill[] {
-  const projectRoot = resolveSkillsRoot("project", cwd);
+export function listAllExistingSkills(cwd: string, onlyRoot?: string): TaggedSkill[] {
+  const projectRoot = onlyRoot ?? resolveSkillsRoot("project", cwd);
   const globalRoot = resolveSkillsRoot("global", cwd);
   const tag = (source: "project" | "global") => (s: { name: string; body: string }): TaggedSkill => {
     const parsed = parseFrontmatter(s.body);
@@ -60,7 +60,7 @@ export function listAllExistingSkills(cwd: string): TaggedSkill[] {
   };
   const tagged: TaggedSkill[] = [
     ...listSkills(projectRoot).map(tag("project")),
-    ...listSkills(globalRoot).map(tag("global")),
+    ...(onlyRoot ? [] : listSkills(globalRoot).map(tag("global"))),
   ];
   const seen = new Set<string>();
   const out: TaggedSkill[] = [];
@@ -94,8 +94,8 @@ export function listAllExistingSkills(cwd: string): TaggedSkill[] {
  *   - The `[global, read-only]` tag is restored so the gate prompt's
  *     "MERGE only on [project]" rule has a stable surface to point at.
  */
-export function renderExistingSkillsBlock(cwd: string, charCap: number): ExistingSkillsBlock {
-  const skills = listAllExistingSkills(cwd);
+export function renderExistingSkillsBlock(cwd: string, charCap: number, onlyRoot?: string): ExistingSkillsBlock {
+  const skills = listAllExistingSkills(cwd, onlyRoot);
   if (skills.length === 0) {
     return {
       mergeTargetNames: [],

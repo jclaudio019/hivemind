@@ -22,6 +22,7 @@ import {
   lstatSync, readlinkSync, symlinkSync, unlinkSync,
 } from "node:fs";
 import { homedir } from "node:os";
+import { skillsOnDemand } from "../storage/skills-on-demand.js";
 import { dirname, join } from "node:path";
 import { sqlStr } from "../utils/sql.js";
 import { assertValidSkillName, capSkillName, composeDescription, parseFrontmatter, type SkillFrontmatter } from "./skill-writer.js";
@@ -212,6 +213,7 @@ export function fanOutSymlinks(
   dirName: string,
   agentRoots: string[],
 ): string[] {
+  if (skillsOnDemand()) return [];
   const out: string[] = [];
   for (const root of agentRoots) {
     const link = join(root, dirName);

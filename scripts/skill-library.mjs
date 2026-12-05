@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // Collect installed skills into one library folder and register them in the
 // local Hivemind `skill_library` table. Requires `npm run build` first.
-//   plan    list new, conflicting, and already-registered skills (read-only)
+//   plan    list new, conflicting, and already-registered skills (changes no skill;
+//           opening the store may create it)
 //   retire  <name>... remove entries from the library table (folders are kept)
 //   audit   <dir>... list copies under <dir> that differ from the library
 //   import  copy and register every non-conflicting new skill, and register a
 //           new version for any library folder whose text changed
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, sep } from "node:path";
 import yaml from "js-yaml";
@@ -20,6 +21,11 @@ const { insertSkillRow } = await import("../dist/src/skillify/skills-table.js");
 const { isMissingTableError } = await import("../dist/src/deeplake-schema.js");
 const { sqlStr } = await import("../dist/src/utils/sql.js");
 
+const COMMANDS = ["plan", "import", "retire", "audit"];
+if (!COMMANDS.includes(process.argv[2] ?? "plan")) {
+  console.error(`unknown command: ${process.argv[2]} (expected ${COMMANDS.join(", ")})`);
+  process.exit(1);
+}
 const TABLE = "skill_library";
 const HOME = homedir();
 const LIBRARY = process.env.SKILL_LIBRARY_DIR ?? join(HOME, "skills-library");
@@ -148,6 +154,7 @@ function libraryFolders() {
 
 /** One guide plus an index; each skill's own guide is its SKILL.md. */
 function writeReadme() {
+  mkdirSync(LIBRARY, { recursive: true });
   const rows = libraryFolders().map((name) => {
     const about = String(read(join(LIBRARY, name))?.meta.description ?? "").replace(/\s+/g, " ").replace(/\|/g, "\\|").trim();
     return `| \`${name}\` | ${about.length > 160 ? `${about.slice(0, 159)}…` : about} |`;

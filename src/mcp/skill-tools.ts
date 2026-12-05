@@ -8,6 +8,7 @@ import { dirname } from "node:path";
 import * as z from "zod/v3";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { isMissingTableError } from "../deeplake-schema.js";
+import { isLocalMode } from "../storage/local-mode.js";
 import { selectLatestPerName } from "../skillify/pull.js";
 import { sqlIdent, sqlStr } from "../utils/sql.js";
 
@@ -44,26 +45,30 @@ function score(row: Row, words: string[]): number {
 
 /**
  * Latest rows from the library and the mined table. A library entry replaces
- * every mined row of the same name; either table may not exist yet.
+ * every mined row of the same name, whatever project was asked for. Either table
+ * may not exist yet. The library is only ever created locally, so cloud mode
+ * does not query it.
  */
-async function latestRows(ctx: SkillContext, columns: string, where: string): Promise<Row[]> {
-  const load = async (table: string): Promise<Row[]> => {
+async function latestRows(ctx: SkillContext, columns: string, where: string, projectKey?: string): Promise<Row[]> {
+  const load = async (table: string, filter: string): Promise<Row[]> => {
     try {
-      return selectLatestPerName(await ctx.api.query(`SELECT ${columns} FROM "${sqlIdent(table)}"${where} ${ORDER}`));
+      return selectLatestPerName(await ctx.api.query(`SELECT ${columns} FROM "${sqlIdent(table)}"${filter} ${ORDER}`));
     } catch (err: unknown) {
       if (isMissingTableError(err instanceof Error ? err.message : String(err))) return [];
       throw err;
     }
   };
-  const library = await load(LIBRARY_TABLE);
+  const library = isLocalMode() ? await load(LIBRARY_TABLE, where) : [];
   const curated = new Set(library.map(row => field(row, "name")));
-  return [...library, ...(await load(ctx.skillsTable)).filter(row => !curated.has(field(row, "name")))];
+  const scoped = projectKey ? `${where} AND project_key = '${sqlStr(projectKey)}'` : where;
+  return [...library, ...(await load(ctx.skillsTable, scoped)).filter(row => !curated.has(field(row, "name")))];
 }
 
 /** Folder holding a skill's scripts and references, when present on this machine. */
 function folderLine(row: Row): string {
   const path = field(row, "local_path");
-  return path && existsSync(path) ? `\nfolder: ${dirname(path)}` : "";
+  // A shared cloud row could name any directory on this machine.
+  return path && isLocalMode() && existsSync(path) ? `\nfolder: ${dirname(path)}` : "";
 }
 
 async function withSkills(
@@ -118,8 +123,7 @@ export function registerSkillTools(server: McpServer, getContext: () => SkillCon
     },
     async ({ name, project_key }: { name: string; project_key?: string }) =>
       withSkills(getContext, `No skill named "${name}".`, async (ctx) => {
-        const scope = project_key ? ` AND project_key = '${sqlStr(project_key)}'` : "";
-        const rows = await latestRows(ctx, `${COLUMNS}, body, local_path`, ` WHERE name = '${sqlStr(name)}'${scope}`);
+        const rows = await latestRows(ctx, `${COLUMNS}, body, local_path`, ` WHERE name = '${sqlStr(name)}'`, project_key);
         if (!rows.length) return text(`No skill named "${name}".`);
         if (rows.length > 1) {
           return text(`Several projects have "${name}". Call again with project_key:\n${rows.map(r => `${field(r, "project_key")}  ${label(r)}`).join("\n")}`);

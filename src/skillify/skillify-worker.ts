@@ -20,11 +20,11 @@ import { LocalBackend } from "../storage/local-backend.js";
 import { syncSharedSkill } from "../commands/shared-skills.js";
 import { extractPairs, SessionRow, Pair } from "./extractors/index.js";
 import {
-  resolveSkillsRoot,
   writeNewSkill,
   mergeSkill,
 } from "./skill-writer.js";
 import { renderExistingSkillsBlock } from "./existing-skills.js";
+import { prepareMiningRoot, type MiningRoot } from "./mining-root.js";
 import { insertSkillRow } from "./skills-table.js";
 import { parseVerdict, type Verdict } from "./gate-parser.js";
 import { runGate, type Agent } from "./gate-runner.js";
@@ -260,8 +260,8 @@ function renderPairsBlock(pairs: Pair[]): string {
 // unit-test the project+global merging and the [global, read-only] tagging
 // without instantiating the whole worker (which reads its config from argv).
 
-function buildPrompt(pairs: Pair[]): string {
-  const existing = renderExistingSkillsBlock(cfg.cwd, EXISTING_SKILLS_CHAR_CAP);
+function buildPrompt(pairs: Pair[], mining: MiningRoot): string {
+  const existing = renderExistingSkillsBlock(cfg.cwd, EXISTING_SKILLS_CHAR_CAP, mining.onDemand ? mining.root : undefined);
   const mergeTargetsClause = existing.mergeTargetNames.length > 0
     ? `MERGE is allowed only if your "name" is EXACTLY one of: [${existing.mergeTargetNames.join(", ")}]. Any other name MUST use KEEP, not MERGE.`
     : `MERGE is FORBIDDEN — there are no existing skills to merge into. Use KEEP or SKIP only.`;
@@ -398,7 +398,8 @@ async function main(): Promise<void> {
 
     wlog(`extracted ${allPairs.length} pairs across ${usable.length} sessions`);
 
-    const prompt = buildPrompt(allPairs);
+    const mining = await prepareMiningRoot({ install: cfg.install, cwd: cfg.cwd, projectKey: cfg.projectKey, tableName: cfg.skillsTable, query });
+    const prompt = buildPrompt(allPairs, mining);
     writeFileSync(promptPath, prompt);
 
     const gateAgent = (cfg.gateAgent ?? cfg.agent) as Agent;
@@ -544,7 +545,7 @@ async function main(): Promise<void> {
     if (verdict.verdict === "KEEP" && verdict.name && verdict.body) {
       try {
         const result = writeNewSkill({
-          skillsRoot: resolveSkillsRoot(cfg.install, cfg.cwd),
+          skillsRoot: mining.root,
           name: verdict.name,
           description: verdict.description ?? "",
           trigger: verdict.trigger,
@@ -567,7 +568,7 @@ async function main(): Promise<void> {
     } else if (verdict.verdict === "MERGE" && verdict.name && verdict.body) {
       try {
         const result = mergeSkill({
-          skillsRoot: resolveSkillsRoot(cfg.install, cfg.cwd),
+          skillsRoot: mining.root,
           name: verdict.name,
           description: verdict.description,
           body: verdict.body,
@@ -587,7 +588,7 @@ async function main(): Promise<void> {
           wlog(`mergeSkill target missing — falling back to writeNewSkill: ${verdict.name}`);
           try {
             const result = writeNewSkill({
-              skillsRoot: resolveSkillsRoot(cfg.install, cfg.cwd),
+              skillsRoot: mining.root,
               name: verdict.name,
               description: verdict.description ?? "",
               trigger: verdict.trigger,

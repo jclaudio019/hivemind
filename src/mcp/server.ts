@@ -80,11 +80,12 @@ function okResult(text: string): { content: Array<{ type: "text"; text: string }
 const FRESH_ORG_HINT =
   "Hivemind memory is empty — tables are created when the first agent session starts, and entries appear after it ends.";
 
+// Only a local store replaces installed skills; cloud agents keep theirs.
 const server = new McpServer(
   { name: "hivemind", version: getVersion() },
-  {
-    instructions: "Many reusable skills are stored here rather than installed. Before project-specific or multi-step work, call hivemind_skill_search with the task or project name, then hivemind_skill_read the best match.",
-  },
+  isLocalMode()
+    ? { instructions: "Many reusable skills are stored here rather than installed. Before project-specific or multi-step work, call hivemind_skill_search with the task or project name, then hivemind_skill_read the best match." }
+    : {},
 );
 
 registerSkillTools(server, getContext);
