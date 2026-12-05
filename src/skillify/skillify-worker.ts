@@ -13,6 +13,7 @@
 
 import { readFileSync, writeFileSync, existsSync, appendFileSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { sqlStr } from "../utils/sql.js";
 import { utcTimestamp } from "../utils/debug.js";
 import { deeplakeClientHeader } from "../utils/client-header.js";
 import { LocalBackend } from "../storage/local-backend.js";
@@ -111,13 +112,6 @@ function wlog(msg: string): void {
   } catch { /* ignore */ }
 }
 
-function esc(s: string): string {
-  return s
-    .replace(/\\/g, "\\\\")
-    .replace(/'/g, "''")
-    .replace(/[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
-}
-
 // Hard cap on a single fetch call. A stalled connection (DNS hang,
 // half-open socket, transparent proxy that doesn't close) would otherwise
 // keep the worker process alive past the wall-clock at which the parent
@@ -187,18 +181,18 @@ function authorClause(): string {
   // more (the previous `scope === "org"` branch returned an unfiltered
   // clause; that surface was dropped when we narrowed Scope to me|team).
   if (cfg.scope === "team" && cfg.team.length > 0) {
-    const list = cfg.team.map(n => `'${esc(n)}'`).join(", ");
+    const list = cfg.team.map(n => `'${sqlStr(n)}'`).join(", ");
     return ` AND author IN (${list})`;
   }
-  return ` AND author = '${esc(cfg.userName)}'`;
+  return ` AND author = '${sqlStr(cfg.userName)}'`;
 }
 
 async function listCandidateSessions(lastDate: string | null): Promise<{ path: string; lastMsg: string }[]> {
-  const dateClause = lastDate ? ` AND creation_date > '${esc(lastDate)}'` : "";
+  const dateClause = lastDate ? ` AND creation_date > '${sqlStr(lastDate)}'` : "";
   const sql =
     `SELECT path, MAX(creation_date) AS last_msg ` +
     `FROM "${cfg.sessionsTable}" ` +
-    `WHERE project = '${esc(cfg.project)}'${authorClause()}${dateClause} ` +
+    `WHERE project = '${sqlStr(cfg.project)}'${authorClause()}${dateClause} ` +
     `GROUP BY path ` +
     `ORDER BY last_msg DESC ` +
     `LIMIT ${SESSIONS_TO_MINE * 2}`; // overshoot — we'll filter the in-flight session below
@@ -216,7 +210,7 @@ async function fetchSessionRows(path: string): Promise<SessionRow[]> {
   const rows = await query(
     `SELECT message, creation_date, agent ` +
     `FROM "${cfg.sessionsTable}" ` +
-    `WHERE path = '${esc(path)}' ` +
+    `WHERE path = '${sqlStr(path)}' ` +
     `ORDER BY creation_date ASC`
   );
   // sessionId = filename without extension; pull from path tail

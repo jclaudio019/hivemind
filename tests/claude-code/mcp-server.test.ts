@@ -559,6 +559,18 @@ describe("hivemind_skill_read", () => {
     expect(text).toContain("k2");
     expect(text).not.toContain("## Workflow");
   });
+  it("narrows the query to the requested project_key", async () => {
+    queryMock.mockResolvedValue([skillRow()]);
+    await importServer();
+    await call("hivemind_skill_read", { name: "deploy-check", project_key: "k'2" });
+    expect(queryMock.mock.calls.at(-1)![0]).toContain("project_key = 'k''2'");
+  });
+  it("returns no more matches than the limit", async () => {
+    queryMock.mockResolvedValue([skillRow(), skillRow({ name: "second" }), skillRow({ name: "third" })]);
+    await importServer();
+    const text = await call("hivemind_skill_search", { query: "deployment", limit: 2 });
+    expect(text.match(/\[project_key/g)).toHaveLength(2);
+  });
   it("reports an unknown name", async () => {
     await importServer();
     expect(await call("hivemind_skill_read", { name: "nope" })).toBe('No skill named "nope".');

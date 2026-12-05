@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, relative } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 import yaml from "js-yaml";
 
 process.env.HIVEMIND_BACKEND = "local";
@@ -24,8 +24,9 @@ const TABLE = "skill_library";
 const HOME = homedir();
 const LIBRARY = process.env.SKILL_LIBRARY_DIR ?? join(HOME, "skills-library");
 // Machine-specific additions: {"roots": ["work/.claude/skills"], "keep": ["name"],
-// "winners": {"name": ".agents/skills/name"}}. Paths are relative to the home
-// folder; "keep" names stay installed; "winners" settle differing copies.
+// "winners": {"name": ".agents/skills/name"}, "retired": ["name"]}. Paths are
+// relative to the home folder; "keep" names stay installed; "winners" settle
+// differing copies; "retire" records names that import must not bring back.
 const SETTINGS = join(process.env.HIVEMIND_LOCAL_ROOT, "skill-library.json");
 const local = existsSync(SETTINGS) ? JSON.parse(readFileSync(SETTINGS, "utf8")) : {};
 const ROOTS = [".claude/skills", ".agents/skills", ".codex/skills", ".hermes/skills", ".local-hivemind/skills",
@@ -34,6 +35,7 @@ const ROOTS = [".claude/skills", ".agents/skills", ".codex/skills", ".hermes/ski
 const KEEP_INSTALLED = new Set(["skill-library", ...(local.keep ?? [])]);
 const SKIP_DIRS = new Set(["node_modules", ".git", ".system", ".archive", "synced"]);
 const SKIP_FILES = new Set([".DS_Store", "SKILL.md.bak"]);
+const retired = new Set(local.retired ?? []);
 
 function findSkills(dir, depth, found) {
   let entries;
@@ -63,7 +65,14 @@ function unsuffixed(name) {
   return name.endsWith(suffix) ? name.slice(0, -suffix.length) : name;
 }
 
+/** Content an import leaves behind, so a copy holding it is not safe to discard. */
+function leftBehind(dir) {
+  return readdirSync(dir).filter((name) => name === ".archive" || name === "synced" || name === "SKILL.md.bak");
+}
+
+/** Null when the folder has no readable skill. */
 function read(dir) {
+  if (!existsSync(join(dir, "SKILL.md"))) return null;
   const raw = readFileSync(join(dir, "SKILL.md"), "utf8");
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
   let meta = {};
@@ -71,7 +80,9 @@ function read(dir) {
   if (!meta.description) return null;
   const name = unsuffixed(String(meta.name ?? basename(dir)).trim());
   if (!match || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) ) return null;
-  const hash = createHash("sha256").update(String(meta.description).trim()).update("\0").update(match[2].trim());
+  // All frontmatter counts: a copy with other tools or triggers is a different skill.
+  const front = Object.keys(meta).sort().map((key) => [key, key === "name" ? name : key === "description" ? String(meta[key]).trim() : meta[key]]);
+  const hash = createHash("sha256").update(JSON.stringify(front)).update("\0").update(match[2].trim());
   for (const file of files(dir)) if (file !== "SKILL.md") hash.update(file).update(readFileSync(join(dir, file)));
   return { name, dir, meta, body: match[2].trim(), digest: hash.digest("hex") };
 }
@@ -89,8 +100,9 @@ for (const root of ROOTS) findSkills(join(HOME, root), 0, found);
 const groups = new Map();
 const unreadable = [];
 const broken = new Set();
+const libraryRoot = existsSync(LIBRARY) ? realpathSync(LIBRARY) : LIBRARY;
 for (const dir of [...found].sort()) {
-  if (dir.startsWith(LIBRARY)) continue;
+  if (dir.startsWith(libraryRoot + sep)) continue;
   const skill = read(dir);
   if (!skill) { unreadable.push(dir); broken.add(unsuffixed(basename(dir))); continue; }
   if (!groups.has(skill.name)) groups.set(skill.name, []);
@@ -99,10 +111,11 @@ for (const dir of [...found].sort()) {
 
 const registered = await names(TABLE);
 const mined = await names(config.skillsTableName);
-const plan = { fresh: [], conflicts: [], registered: [], mined: [], kept: [], strays: [] };
+const plan = { fresh: [], conflicts: [], registered: [], mined: [], kept: [], strays: [], retired: [] };
 for (const [name, copies] of [...groups].sort()) {
   const variants = new Set(copies.map((c) => c.digest));
   if (KEEP_INSTALLED.has(name)) plan.kept.push(name);
+  else if (retired.has(name)) plan.retired.push(name);
   else if (registered.has(name)) {
     plan.registered.push(name);
     const stored = read(join(LIBRARY, name))?.digest;
@@ -153,7 +166,8 @@ function writeReadme() {
     "## Maintain",
     "",
     "- Add or edit: change `<name>/SKILL.md`, then run `npm run build && node scripts/skill-library.mjs import`.",
-    "- Remove: `node scripts/skill-library.mjs retire <name>`, then move the folder away.",
+    "- Remove: `node scripts/skill-library.mjs retire <name>`. Import will not bring it back",
+    "  until the name is taken out of `retired` in the settings file.",
     `- Machine settings (extra roots, kept skills, chosen winners): \`${SETTINGS}\``,
     `- On-demand switch (no auto-pull, no linking): \`${join(process.env.HIVEMIND_LOCAL_ROOT, "skills-on-demand")}\``,
     "",
@@ -169,7 +183,9 @@ function writeReadme() {
 const command = process.argv[2] ?? "plan";
 if (command === "retire") {
   for (const name of process.argv.slice(3)) {
-    await query(`DELETE FROM "${TABLE}" WHERE name = '${sqlStr(name)}'`);
+    if (registered.has(name)) await query(`DELETE FROM "${TABLE}" WHERE name = '${sqlStr(name)}'`);
+    retired.add(name);
+    writeFileSync(SETTINGS, `${JSON.stringify({ ...local, retired: [...retired].sort() }, null, 2)}\n`);
     console.log(`retired ${name}`);
   }
   process.exit(0);
@@ -181,8 +197,7 @@ if (command === "audit") {
     for (const dir of copies) {
       const copy = read(dir);
       const name = copy?.name ?? basename(dir);
-      const stored = existsSync(join(LIBRARY, name, "SKILL.md")) ? read(join(LIBRARY, name)) : null;
-      if (!copy || stored?.digest !== copy.digest) console.log(`${name}\t${dir}`);
+      if (!copy || read(join(LIBRARY, name))?.digest !== copy.digest || leftBehind(dir).length) console.log(`${name}\t${dir}`);
     }
   }
   process.exit(0);
@@ -199,13 +214,16 @@ if (command === "import") {
     await register(skill.name, 1);
   }
   for (const name of libraryFolders()) {
-    if (!registered.has(name) && !plan.fresh.some((s) => s.name === name) && read(join(LIBRARY, name))) await register(name, 1);
+    if (!registered.has(name) && !retired.has(name) && !plan.fresh.some((s) => s.name === name) && read(join(LIBRARY, name))) await register(name, 1);
   }
   for (const name of registered) {
     const skill = read(join(LIBRARY, name));
     if (!skill) continue;
-    const [row] = await query(`SELECT description, body, version FROM "${TABLE}" WHERE name = '${sqlStr(name)}' ORDER BY version DESC LIMIT 1`);
-    if (row && (row.body !== skill.body || row.description !== String(skill.meta.description).trim())) await register(name, Number(row.version) + 1);
+    const [row] = await query(`SELECT description, trigger_text, body, version FROM "${TABLE}" WHERE name = '${sqlStr(name)}' ORDER BY version DESC LIMIT 1`);
+    // Compare as stored: the SQL layer drops control characters.
+    const stored = (value) => sqlStr(String(value)).replaceAll("''", "'");
+    if (row && (row.body !== stored(skill.body) || row.description !== stored(String(skill.meta.description).trim())
+      || row.trigger_text !== stored(skill.meta.trigger ?? ""))) await register(name, Number(row.version) + 1);
   }
   writeReadme();
 }

@@ -58,14 +58,31 @@ describe("syncSharedSkill", () => {
 
   it("neither copies nor links while skills are served on demand", async () => {
     const { syncSharedSkill, syncSharedSkills } = await import("../../src/commands/shared-skills.js");
+    vi.stubEnv("HIVEMIND_LOCAL_ROOT", join(home, ".local-hivemind"));
     const marker = join(home, ".local-hivemind", "skills-on-demand");
     writeFileSync(marker, "");
     try {
       expect(syncSharedSkill({ name: "quiet-one", path: join(home, "source", "SKILL.md") }).linked).toBe(0);
+      mkdirSync(join(home, ".hermes", "skills", "from-hermes"), { recursive: true });
+      writeFileSync(join(home, ".hermes", "skills", "from-hermes", "SKILL.md"), "---\nname: from-hermes\n---\n");
       expect(syncSharedSkills()).toMatchObject({ imported: 0, linked: 0 });
       expect(existsSync(join(home, ".local-hivemind", "skills", "quiet-one"))).toBe(false);
       expect(existsSync(join(home, ".codex", "skills", "quiet-one"))).toBe(false);
-    } finally { rmSync(marker); }
+      expect(existsSync(join(home, ".codex", "skills", "from-hermes"))).toBe(false);
+    } finally { vi.unstubAllEnvs(); rmSync(marker); rmSync(join(home, ".hermes", "skills", "from-hermes"), { recursive: true, force: true }); }
+  });
+
+  it("finds the on-demand switch under HIVEMIND_LOCAL_ROOT", async () => {
+    const { skillsOnDemand } = await import("../../src/storage/skills-on-demand.js");
+    const root = join(home, "other-root");
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, "skills-on-demand"), "");
+    vi.stubEnv("HIVEMIND_LOCAL_ROOT", root);
+    try {
+      expect(skillsOnDemand()).toBe(true);
+      vi.stubEnv("HIVEMIND_LOCAL_ROOT", join(home, "empty-root"));
+      expect(skillsOnDemand()).toBe(false);
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it.each(["../../escaped", "/absolute", "..", "bad\\name"])("refuses unsafe skill name %s before writing", async name => {

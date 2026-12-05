@@ -23,6 +23,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { sqlStr } from "../utils/sql.js";
 import { assertValidSkillName, capSkillName, composeDescription, parseFrontmatter, type SkillFrontmatter } from "./skill-writer.js";
 import type { InstallLocation } from "./scope-config.js";
 import { entriesForRoot, loadManifest, pruneOrphanedEntries, recordPull, removePullEntry, unlinkSymlinks } from "./manifest.js";
@@ -101,13 +102,6 @@ export interface PullSummary {
   entries: PullResultEntry[];
 }
 
-function esc(s: string): string {
-  return s
-    .replace(/\\/g, "\\\\")
-    .replace(/'/g, "''")
-    .replace(/[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
-}
-
 /**
  * Build the SELECT SQL — public for testing so we can assert filters /
  * authoring shape without going through the network.
@@ -127,11 +121,11 @@ export function buildPullSql(args: {
 }): string {
   const where: string[] = [];
   if (args.users.length > 0) {
-    const list = args.users.map(u => `'${esc(u)}'`).join(", ");
+    const list = args.users.map(u => `'${sqlStr(u)}'`).join(", ");
     where.push(`author IN (${list})`);
   }
   if (args.skillName) {
-    where.push(`name = '${esc(args.skillName)}'`);
+    where.push(`name = '${sqlStr(args.skillName)}'`);
   }
   const whereClause = where.length > 0 ? ` WHERE ${where.join(" AND ")}` : "";
   const contributorsCol = args.includeContributors === false ? "" : "contributors, ";

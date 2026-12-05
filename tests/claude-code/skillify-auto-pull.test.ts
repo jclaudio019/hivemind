@@ -108,12 +108,14 @@ function makeMockQuery(rows: Record<string, unknown>[]): { fn: QueryFn; calls: s
 
 describe("autoPullSkills — disabled paths", () => {
   it("skips when the on-demand skills marker file exists, with no env var", async () => {
+    vi.stubEnv("HIVEMIND_LOCAL_ROOT", join(tmpHome, ".local-hivemind"));
     mkdirSync(join(tmpHome, ".local-hivemind"), { recursive: true });
     writeFileSync(join(tmpHome, ".local-hivemind", "skills-on-demand"), "");
     const query = makeMockQuery([sampleRow()]);
     const result = await autoPullSkills({ queryFn: query.fn, loadConfigFn: makeConfig });
     expect(result).toMatchObject({ pulled: 0, skipped: true, reason: "disabled" });
     expect(query.calls).toEqual([]);
+    vi.unstubAllEnvs();
   });
 
   it("skips when HIVEMIND_AUTOPULL_DISABLED=1 (no config / query touched)", async () => {

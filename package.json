@@ -29,6 +29,7 @@
     "harnesses/openclaw/package.json",
     ".claude-plugin",
     "scripts",
+    "!scripts/skill-library.mjs",
     "README.md",
     "LICENSE"
   ],
@@ -46,7 +47,7 @@
     "audit:openclaw": "node scripts/audit-openclaw-bundle.mjs",
     "pack:check": "node scripts/pack-check.mjs",
     "rebuild:native": "node scripts/ensure-tree-sitter.mjs",
-    "ci": "npm run typecheck && npm run dup && npm test",
+    "ci": "npm run typecheck && npm run dup && tsc && npm test",
     "postinstall": "node scripts/ensure-tree-sitter.mjs",
     "prepare": "husky && npm run build",
     "prepack": "npm run build"

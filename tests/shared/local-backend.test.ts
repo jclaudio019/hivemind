@@ -124,6 +124,12 @@ describe("skill rows in local mode", () => {
   const roots: string[] = [];
   afterEach(() => { vi.unstubAllEnvs(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
+  it("does not double backslashes in pull filters", async () => {
+    vi.stubEnv("HIVEMIND_BACKEND", "local");
+    const { buildPullSql } = await import("../../src/skillify/pull.js");
+    expect(buildPullSql({ tableName: "skills", users: [String.raw`dom\a`], skillName: "x" })).toContain(String.raw`'dom\a'`);
+  });
+
   it("stores backslashes and quotes in a skill body unchanged", async () => {
     vi.stubEnv("HIVEMIND_BACKEND", "local");
     const root = mkdtempSync(join(tmpdir(), "hivemind-local-")); roots.push(root);
