@@ -60,6 +60,16 @@ export const DEFAULT_SOCKET_DIR = "/tmp";
 export const DEFAULT_MODEL_REPO = "nomic-ai/nomic-embed-text-v1.5";
 export const DEFAULT_DTYPE = "q8";
 export const DEFAULT_DIMS = 768;
+// Longest text handed to the model. onnxruntime keeps the memory of the
+// largest input it has processed for the life of the daemon: 2,000 chars holds
+// it near 0.5 GB, 8,000 near 1.2 GB, 30,000 near 8.7 GB (measured 2026-12-14).
+// 8,000 keeps almost every session summary whole and embeds in about 0.5 s.
+export const MAX_EMBED_CHARS = 8000;
+// Memory follows tokens, not characters: 8,000 chars of prose is about 1,800
+// tokens (1.3 GB), but 8,000 chars of dense JSON or code is several times more
+// and took the daemon to 9.9 GB (measured 2026-12-14). The tokenizer truncates
+// to this many tokens whatever the text looks like.
+export const MAX_EMBED_TOKENS = 2048;
 export const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 // Generous enough that the first embed after a daemon spawn — when the nomic
 // pipeline is still warming up — does not silently time out. A 200ms cap was

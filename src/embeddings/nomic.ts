@@ -11,6 +11,8 @@ import {
   DEFAULT_DIMS,
   DEFAULT_DTYPE,
   DEFAULT_MODEL_REPO,
+  MAX_EMBED_CHARS,
+  MAX_EMBED_TOKENS,
   DOC_PREFIX,
   QUERY_PREFIX,
   type EmbedKind,
@@ -113,6 +115,14 @@ export async function defaultImportTransformers(
 // uncovered function.
 let _importTransformers: TransformersImporter = defaultImportTransformers;
 
+/** The opening of `text`, at most MAX_EMBED_CHARS, never ending on half a surrogate pair. */
+export function capForModel(text: string): string {
+  if (text.length <= MAX_EMBED_CHARS) return text;
+  const last = text.charCodeAt(MAX_EMBED_CHARS - 1);
+  const splitsPair = last >= 0xd800 && last <= 0xdbff;
+  return text.slice(0, splitsPair ? MAX_EMBED_CHARS - 1 : MAX_EMBED_CHARS);
+}
+
 export class NomicEmbedder {
   private pipeline: Embedder | null = null;
   private loading: Promise<void> | null = null;
@@ -134,6 +144,8 @@ export class NomicEmbedder {
       mod.env.allowLocalModels = false;
       mod.env.useFSCache = true;
       this.pipeline = (await mod.pipeline("feature-extraction", this.repo, { dtype: this.dtype as "fp32" | "q8" })) as unknown as Embedder;
+      const tokenizer = (this.pipeline as unknown as { tokenizer?: { model_max_length?: number } }).tokenizer;
+      if (tokenizer) tokenizer.model_max_length = MAX_EMBED_TOKENS;
     })();
     try {
       await this.loading;
@@ -143,7 +155,7 @@ export class NomicEmbedder {
   }
 
   private addPrefix(text: string, kind: EmbedKind): string {
-    return (kind === "query" ? QUERY_PREFIX : DOC_PREFIX) + text;
+    return (kind === "query" ? QUERY_PREFIX : DOC_PREFIX) + capForModel(text);
   }
 
   async embed(text: string, kind: EmbedKind = "document"): Promise<number[]> {

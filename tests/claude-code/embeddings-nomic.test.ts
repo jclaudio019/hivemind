@@ -11,6 +11,7 @@ import {
   _importFromBareSpecifier,
   _importFromCanonicalSharedDeps,
 } from "../../src/embeddings/nomic.js";
+import { MAX_EMBED_CHARS, MAX_EMBED_TOKENS } from "../../src/embeddings/protocol.js";
 
 // Non-literal specifier (typed `string`) so `tsc` does not resolve the optional
 // @huggingface/transformers package at compile time — it's absent on some
@@ -83,6 +84,44 @@ describe("NomicEmbedder", () => {
     const pipeline = await (mod.pipeline as any).mock.results[0].value;
     const callArg = (pipeline as any).mock.calls.at(-1)[0];
     expect(callArg).toBe("search_query: q");
+  });
+
+  it("sends at most MAX_EMBED_CHARS of a long text to the model", async () => {
+    // The model's memory grows with the longest input it has seen and never
+    // shrinks: a 30,000-char event took the daemon to ~8.7 GB (measured 2026-12-14).
+    const e = new NomicEmbedder({ dims: 4 });
+    const long = "x".repeat(MAX_EMBED_CHARS) + "TAIL".repeat(3000);
+    await e.embed(long, "document");
+    const mod: any = await import(TRANSFORMERS_PKG);
+    const pipeline = await (mod.pipeline as any).mock.results[0].value;
+    expect((pipeline as any).mock.calls.at(-1)[0]).toBe("search_document: " + "x".repeat(MAX_EMBED_CHARS));
+
+    await e.embedBatch(["short", long], "query");
+    expect((pipeline as any).mock.calls.at(-1)[0]).toEqual([
+      "search_query: short",
+      "search_query: " + "x".repeat(MAX_EMBED_CHARS),
+    ]);
+  });
+
+  it("limits how many tokens the model reads, because memory follows tokens not characters", async () => {
+    // 8,000 chars of dense text (JSON, code, ids) is far more tokens than 8,000
+    // chars of prose and took the daemon to 9.9 GB (measured 2026-12-14).
+    const tokenizer = { model_max_length: 8192 };
+    const pipe: any = vi.fn(async () => ({ data: [0.1, 0.2, 0.3, 0.4] }));
+    pipe.tokenizer = tokenizer;
+    _setTransformersImporterForTesting(async () => ({ env: {}, pipeline: async () => pipe }) as any);
+    const e = new NomicEmbedder({ dims: 4 });
+    await e.embed("anything", "document");
+    expect(tokenizer.model_max_length).toBe(MAX_EMBED_TOKENS);
+  });
+
+  it("does not cut a long text in the middle of a character pair", async () => {
+    const e = new NomicEmbedder({ dims: 4 });
+    // The emoji straddles the limit; half of it must not be sent.
+    await e.embed("y".repeat(MAX_EMBED_CHARS - 1) + "😀 and more", "document");
+    const mod: any = await import(TRANSFORMERS_PKG);
+    const pipeline = await (mod.pipeline as any).mock.results[0].value;
+    expect((pipeline as any).mock.calls.at(-1)[0]).toBe("search_document: " + "y".repeat(MAX_EMBED_CHARS - 1));
   });
 
   it("batches inputs and splits results back into per-text vectors", async () => {

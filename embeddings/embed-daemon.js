@@ -16,6 +16,8 @@ var DEFAULT_SOCKET_DIR = "/tmp";
 var DEFAULT_MODEL_REPO = "nomic-ai/nomic-embed-text-v1.5";
 var DEFAULT_DTYPE = "q8";
 var DEFAULT_DIMS = 768;
+var MAX_EMBED_CHARS = 8e3;
+var MAX_EMBED_TOKENS = 2048;
 var DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1e3;
 var DOC_PREFIX = "search_document: ";
 var QUERY_PREFIX = "search_query: ";
@@ -61,6 +63,13 @@ async function defaultImportTransformers(canonical = _importFromCanonicalSharedD
   }
 }
 var _importTransformers = defaultImportTransformers;
+function capForModel(text) {
+  if (text.length <= MAX_EMBED_CHARS)
+    return text;
+  const last = text.charCodeAt(MAX_EMBED_CHARS - 1);
+  const splitsPair = last >= 55296 && last <= 56319;
+  return text.slice(0, splitsPair ? MAX_EMBED_CHARS - 1 : MAX_EMBED_CHARS);
+}
 var NomicEmbedder = class {
   pipeline = null;
   loading = null;
@@ -82,6 +91,9 @@ var NomicEmbedder = class {
       mod.env.allowLocalModels = false;
       mod.env.useFSCache = true;
       this.pipeline = await mod.pipeline("feature-extraction", this.repo, { dtype: this.dtype });
+      const tokenizer = this.pipeline.tokenizer;
+      if (tokenizer)
+        tokenizer.model_max_length = MAX_EMBED_TOKENS;
     })();
     try {
       await this.loading;
@@ -90,7 +102,7 @@ var NomicEmbedder = class {
     }
   }
   addPrefix(text, kind) {
-    return (kind === "query" ? QUERY_PREFIX : DOC_PREFIX) + text;
+    return (kind === "query" ? QUERY_PREFIX : DOC_PREFIX) + capForModel(text);
   }
   async embed(text, kind = "document") {
     await this.load();
